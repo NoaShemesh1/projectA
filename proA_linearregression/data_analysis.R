@@ -3,6 +3,9 @@ library(car)
 library(lmtest)   
 library(sandwich) 
 library(tidyverse)
+library(ggplot2)
+library(tidyr)
+
 # Section1
 
 # =========================
@@ -134,3 +137,90 @@ final_vif_model <- lm(quality ~ ., data = data_vif)
 print(summary(final_vif_model))
 
 
+# Section4
+
+# ניצור דאטה בפורמט ארוך
+data_long <- data_vif %>%
+  pivot_longer(cols = -quality,
+               names_to = "variable",
+               values_to = "value")
+
+# scatter plots לכל משתנה מול quality
+ggplot(data_long, aes(x = value, y = quality)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", col = "red") +
+  facet_wrap(~variable, scales = "free_x")
+
+# טרנפורמציה לוג
+data_vif$log_chlorides <- log(data_vif$chlorides)
+data_vif$log_residual_sugar <- log(data_vif$residual.sugar + 1)
+
+# Section5
+# אינטרקציות
+data_vif$alcohol_sulphates <- data_vif$alcohol * data_vif$sulphates
+data_vif$acidity_alcohol <- data_vif$volatile.acidity * data_vif$alcohol
+
+# Section6
+
+data_model <- data_vif
+
+iteration <- 1
+
+repeat {
+  
+  cat("\n========================\n")
+  cat("Iteration:", iteration, "\n")
+  cat("========================\n")
+  
+  model <- lm(quality ~ ., data = data_model)
+  summ <- summary(model)
+  
+  pvals <- coef(summ)[,4]
+  pvals <- pvals[-1]  # remove intercept
+  
+  print(pvals)
+  
+  max_p <- max(pvals)
+  
+  cat("Max p-value:", max_p, "\n")
+  
+  if (max_p < 0.05) {
+    cat("✔ All variables are significant. Stopping.\n")
+    break
+  }
+  
+  var_to_remove <- names(which.max(pvals))
+  cat("❌ Removing:", var_to_remove, "\n")
+  
+  data_model <- data_model %>% select(-all_of(var_to_remove))
+  
+  iteration <- iteration + 1
+}
+
+final_model <- lm(quality ~ ., data = data_model)
+summary(final_model)
+
+# Section7
+# מבחן להתפלגות נורמלית
+res <- residuals(final_model)
+
+# histogram
+hist(res, main = "Residuals Distribution")
+
+# QQ plot
+qqnorm(res)
+qqline(res, col = "red")
+
+# Shapiro-Wilk test
+shapiro.test(res)
+
+# Section8
+# יש הטרוקדסטיות
+library(lmtest)
+library(sandwich)
+library(lmtest)
+
+bptest(final_model)
+
+coeftest(final_model, vcov = vcovHC(final_model, type = "HC1"))
+# "המודל שלך עדיין טוב, אבל הסטטיסטיקה הקלאסית שלו לא אמינה בגלל שונות לא קבועה"
