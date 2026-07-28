@@ -1,0 +1,10 @@
+# Course lecture materials (not part of the submitted project)
+Linear_Regression/Lecture 1 - Linear Regression.R
+Linear_Regression/Lecture 1 - Linear Regression.pdf
+
+# Generated report assets (plots, results.json, the Word report)
+Linear_Regression/report/
+
+# R session/workspace files
+.Rhistory
+.Rproj.user/
