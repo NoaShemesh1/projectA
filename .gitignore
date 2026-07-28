@@ -1,9 +1,15 @@
 # Course lecture materials (not part of the submitted project)
 Linear_Regression/Lecture 1 - Linear Regression.R
 Linear_Regression/Lecture 1 - Linear Regression.pdf
+Quantile_Regression/Lecture 2 - Quantile Regression.R
+Quantile_Regression/Lecture 2 - Quantile Regression.pdf
 
 # Generated report assets (plots, results.json, the Word report)
 Linear_Regression/report/
+Quantile_Regression/report/
+
+# Raw data (reused across parts, not committed)
+Quantile_Regression/data/
 
 # R session/workspace files
 .Rhistory
