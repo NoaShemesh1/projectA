@@ -15,6 +15,25 @@ mydata <- read.csv("projectA/Linear_Regression/data/WineQT.csv")
 # remove ID column (not informative)
 mydata <- mydata %>% select(-Id)
 
+# ---- Dependent variable: alcohol (not quality) ----
+# quality is a discrete/ordinal score (integer values 3-8) - too coarse to
+# satisfy the "continuous dependent variable" requirement. alcohol (%) is a
+# genuinely continuous physicochemical measurement, so it is used as the
+# response instead.
+#
+# density is dropped as a CANDIDATE PREDICTOR from the very start (before any
+# correlation/VIF screening), not because of a correlation finding but
+# because of what density physically IS: it is a near-deterministic function
+# of alcohol content and dissolved solids (alcohol is less dense than water,
+# sugar/other solutes are denser) - i.e. close to definitionally linked to
+# alcohol rather than a genuinely independent explanatory variable. Using it
+# here would reproduce the same near-tautological-regression problem that was
+# found (and excluded for the same reason) with close ~ open/high/low in the
+# stock panel-data part of this project. quality is also excluded as a
+# candidate predictor, since it is not continuous and was the original
+# (now replaced) response variable.
+mydata <- mydata %>% select(-density, -quality)
+
 # ---- Missing values ----
 missing_values <- mydata %>%
   summarise(across(everything(), ~ sum(is.na(.))))
@@ -42,7 +61,7 @@ if (total_missing > 0) {
 # ---- Outlier detection (Z-score method) ----
 # only numeric predictors (excluding target)
 features <- mydata %>%
-  select(-quality)
+  select(-alcohol)
 
 # compute z-scores
 z_scores <- scale(features)
@@ -63,20 +82,21 @@ cat("Rows after :", n_after, "\n")
 cat("Removed    :", n_before - n_after, "\n")
 
 # ============================================================
-# 2. Normality of the dependent variable (quality)
+# 2. Normality of the dependent variable (alcohol)
 # ============================================================
 par(mfrow = c(1, 1))
 
-hist(mydata_clean$quality, main = "Distribution of quality", xlab = "quality", breaks = 6)
-qqnorm(mydata_clean$quality)
-qqline(mydata_clean$quality, col = "red")
+hist(mydata_clean$alcohol, main = "Distribution of alcohol", xlab = "alcohol (%)", breaks = 20)
+qqnorm(mydata_clean$alcohol)
+qqline(mydata_clean$alcohol, col = "red")
 
-descdist(mydata_clean$quality, discrete = TRUE)
-shapiro.test(mydata_clean$quality)
-jarque.bera.test(mydata_clean$quality)
-# quality is a discrete/ordinal score (integer values in a narrow 3-8 range),
-# so it is not expected to pass a normality test; both tests above are
-# expected to reject H0. This is revisited in the conclusions section.
+descdist(mydata_clean$alcohol, discrete = FALSE)
+shapiro.test(mydata_clean$alcohol)
+jarque.bera.test(mydata_clean$alcohol)
+# Unlike quality, alcohol is a genuinely continuous measurement, so a
+# reasonably close-to-normal distribution is plausible here (though skewed:
+# fermentation tends to produce a right-skewed alcohol distribution with a
+# floor and a long right tail toward stronger wines).
 
 # ============================================================
 # Train / Test split (done before any further modeling step so that
@@ -91,31 +111,55 @@ test.set  <- mydata_clean[-train.index, ]
 
 # ============================================================
 # 3. Correlation matrix (train set only, to avoid leaking test-set
-# information into variable-selection decisions)
+# information into variable-selection decisions) + correlation-based
+# variable removal (per the guidelines: "presenting the correlation matrix
+# AND dropping variables" is its own step, separate from the VIF check
+# below). Same iterative rule used in Part B: while any pair of surviving
+# predictors has |r| > threshold, drop whichever predictor appears in the
+# most such pairs, then recompute.
 # ============================================================
-cor_matrix <- cor(train.set %>% select(-quality))
+cor_matrix <- cor(train.set %>% select(-alcohol))
 
 corrplot(cor_matrix,
          method = "color",
          type = "upper",
          tl.cex = 0.8,
          addCoef.col = "black")
-# Several pairs show high correlation (e.g. free/total sulfur dioxide,
-# fixed acidity/pH/citric acid/density). Rather than dropping variables by
-# eye here, this is handled formally and iteratively with VIF below.
+
+cor_threshold <- 0.6  # same threshold used in Part B, for consistency
+train_reduced <- train.set
+vars_dropped_corr <- c()
+repeat {
+  cm <- cor(train_reduced %>% select(-alcohol))
+  cl <- as.data.frame(as.table(cm))
+  names(cl) <- c("var1", "var2", "correlation")
+  pairs_high <- cl %>%
+    filter(as.character(var1) < as.character(var2), abs(correlation) > cor_threshold) %>%
+    arrange(desc(abs(correlation)))
+  if (nrow(pairs_high) == 0) break
+  cat("\nPredictor pairs with |correlation| >", cor_threshold, ":\n")
+  print(pairs_high)
+  tbl <- table(c(as.character(pairs_high$var1), as.character(pairs_high$var2)))
+  var_to_drop <- names(which.max(tbl))
+  cat("Dropping (most redundant):", var_to_drop, "\n")
+  vars_dropped_corr <- c(vars_dropped_corr, var_to_drop)
+  train_reduced <- train_reduced %>% select(-all_of(var_to_drop))
+}
+cat("\nVariables dropped by correlation screening:", paste(vars_dropped_corr, collapse = ", "), "\n")
+cat("Remaining predictors:", paste(setdiff(names(train_reduced), "alcohol"), collapse = ", "), "\n")
 
 # ============================================================
 # 4. Initial linear regression + VIF check and feature selection
-#    (threshold: VIF > 8)
+#    (threshold: VIF > 8), run on the correlation-screened predictor set
 # ============================================================
-model_full <- lm(quality ~ ., data = train.set)
+model_full <- lm(alcohol ~ ., data = train_reduced)
 summary(model_full)
 
 # Manual VIF, following the course definition exactly (Lecture 1, slide 50):
 # for each predictor x_j, regress it on all the other predictors, obtain R_j^2,
 # and compute VIF_j = 1 / (1 - R_j^2). Implemented manually here because the
 # 'car' package could not be installed cleanly in this R setup.
-compute_vif <- function(data, response = "quality") {
+compute_vif <- function(data, response = "alcohol") {
   predictors <- setdiff(names(data), response)
   pred_data <- data[, predictors, drop = FALSE]
   vif_values <- sapply(predictors, function(v) {
@@ -127,10 +171,10 @@ compute_vif <- function(data, response = "quality") {
   vif_values
 }
 
-vif_values <- compute_vif(train.set)
+vif_values <- compute_vif(train_reduced)
 print(sort(vif_values, decreasing = TRUE))
 
-data_vif <- train.set
+data_vif <- train_reduced
 iteration <- 1
 
 repeat {
@@ -166,7 +210,7 @@ cat("\n============================\n")
 cat("Model after VIF filtering\n")
 cat("============================\n")
 
-final_vif_model <- lm(quality ~ ., data = data_vif)
+final_vif_model <- lm(alcohol ~ ., data = data_vif)
 print(summary(final_vif_model))
 
 # predictors + response that survived VIF filtering; the same columns will be
@@ -174,19 +218,19 @@ print(summary(final_vif_model))
 selected_vars <- names(data_vif)
 
 # ============================================================
-# 5. Predictors vs. quality (graphs) + transformations
+# 5. Predictors vs. alcohol (graphs) + transformations
 # ============================================================
 data_long <- data_vif %>%
-  pivot_longer(cols = -quality, names_to = "variable", values_to = "value")
+  pivot_longer(cols = -alcohol, names_to = "variable", values_to = "value")
 
-ggplot(data_long, aes(x = value, y = quality)) +
+ggplot(data_long, aes(x = value, y = alcohol)) +
   geom_point(alpha = 0.3) +
   geom_smooth(method = "lm", col = "red") +
   facet_wrap(~variable, scales = "free_x")
 
 # Skewness of each surviving predictor - used to decide which ones need a
 # log transformation (no Box-Cox, as instructed)
-skewness_by_var <- sapply(data_vif %>% select(-quality), function(x) {
+skewness_by_var <- sapply(data_vif %>% select(-alcohol), function(x) {
   descdist(x, graph = FALSE)$skewness
 })
 print(sort(skewness_by_var, decreasing = TRUE))
@@ -210,16 +254,20 @@ add_features <- function(df) {
     df$residual.sugar <- NULL
   }
 
-  # Interactions:
-  # alcohol and sulphates both tend to raise perceived wine quality; their
-  # combined effect (a well-preserved, higher-alcohol wine) is tested here.
-  if (all(c("alcohol", "sulphates") %in% names(df))) {
-    df$alcohol_sulphates <- df$alcohol * df$sulphates
+  # Interactions (alcohol is now the response, so it can no longer be used as
+  # an interaction ingredient - these replace the old alcohol-based ones):
+  # residual sugar x total SO2: winemakers commonly dose more SO2 into
+  # sweeter (higher residual-sugar) wines to prevent secondary/unwanted
+  # fermentation, so the relationship between leftover sugar and eventual
+  # alcohol level may depend on how heavily the wine was sulfited.
+  if (all(c("log_residual_sugar", "total.sulfur.dioxide") %in% names(df))) {
+    df$sugar_so2 <- df$log_residual_sugar * df$total.sulfur.dioxide
   }
-  # volatile acidity lowers quality (vinegar taste); this effect is tested
-  # for being more/less pronounced in higher-alcohol wines.
-  if (all(c("volatile.acidity", "alcohol") %in% names(df))) {
-    df$acidity_alcohol <- df$volatile.acidity * df$alcohol
+  # fixed acidity x pH: pH is chemically shaped by the wine's acids; this
+  # tests whether their joint effect on the fermentation environment (beyond
+  # each main effect) matters for the resulting alcohol level.
+  if (all(c("fixed.acidity", "pH") %in% names(df))) {
+    df$acidity_pH <- df$fixed.acidity * df$pH
   }
 
   df
@@ -240,7 +288,7 @@ repeat {
   cat("Iteration:", iteration, "\n")
   cat("========================\n")
 
-  model <- lm(quality ~ ., data = data_model)
+  model <- lm(alcohol ~ ., data = data_model)
   summ <- summary(model)
 
   pvals <- coef(summ)[, 4]
@@ -264,7 +312,7 @@ repeat {
   iteration <- iteration + 1
 }
 
-final_model <- lm(quality ~ ., data = data_model)
+final_model <- lm(alcohol ~ ., data = data_model)
 summary(final_model)
 
 # ---- Out-of-sample evaluation on the untouched test set ----
@@ -272,18 +320,18 @@ final_vars <- names(data_model)
 test_final <- test_fe[, final_vars]
 
 yhat.test <- predict(final_model, newdata = test_final)
-e <- test_final$quality - yhat.test
+e <- test_final$alcohol - yhat.test
 test.mse <- mean(e^2)
-rse <- sum(e^2) / sum((test_final$quality - mean(test_final$quality))^2)
+rse <- sum(e^2) / sum((test_final$alcohol - mean(test_final$alcohol))^2)
 r2_test <- 1 - rse
 
 cat("Test MSE:", test.mse, "\n")
 cat("Test R^2 (out-of-sample):", r2_test, "\n")
-cat("Correlation(actual, predicted):", cor(test_final$quality, yhat.test), "\n")
+cat("Correlation(actual, predicted):", cor(test_final$alcohol, yhat.test), "\n")
 
 par(mfrow = c(1, 1))
-plot(test_final$quality ~ yhat.test,
-     xlab = "Predicted quality", ylab = "Actual quality",
+plot(test_final$alcohol ~ yhat.test,
+     xlab = "Predicted alcohol", ylab = "Actual alcohol",
      main = "Final model: predicted vs. actual (test set)")
 abline(0, 1, col = "red")
 
@@ -319,11 +367,11 @@ coeftest(final_model, vcov = vcovHC(final_model, type = "HC1"))
 # the case where the heteroscedasticity form is unknown but estimable.
 aux_data <- data_model
 aux_data$log_res_sq <- log(residuals(final_model)^2)
-aux_model <- lm(log_res_sq ~ . - quality, data = aux_data)
+aux_model <- lm(log_res_sq ~ . - alcohol, data = aux_data)
 h_hat <- pmax(exp(fitted(aux_model)), 1e-8)  # keep weights finite
 weights_wls <- 1 / h_hat
 
-final_model_wls <- lm(quality ~ ., data = data_model, weights = weights_wls)
+final_model_wls <- lm(alcohol ~ ., data = data_model, weights = weights_wls)
 summary(final_model_wls)
 
 # re-check heteroscedasticity of the WLS fit
@@ -336,11 +384,8 @@ cat("  OLS (final_model)     : p =", bp_ols$p.value, "\n")
 cat("  WLS (final_model_wls) : p =", bp_wls$p.value, "\n")
 if (bp_wls$p.value <= bp_ols$p.value) {
   cat("WLS did NOT resolve the heteroscedasticity here (it did not improve on OLS).\n")
-  cat("This is a plausible/known failure mode: quality is a bounded, discrete\n")
-  cat("outcome (3-8), so its residual variance pattern is not necessarily a smooth\n")
-  cat("function of the same regressors used in the mean model, which makes the\n")
-  cat("auxiliary variance regression unstable. Heteroscedasticity-robust (HC1)\n")
-  cat("standard errors are therefore used for inference on the final model.\n")
+  cat("Heteroscedasticity-robust (HC1) standard errors are used for inference\n")
+  cat("on the final model instead.\n")
 } else {
   cat("WLS improved the Breusch-Pagan p-value relative to OLS and is used for\n")
   cat("inference on the final model instead of / alongside robust SEs.\n")
@@ -349,84 +394,7 @@ if (bp_wls$p.value <= bp_ols$p.value) {
 # ============================================================
 # 10. Conclusions
 # ============================================================
-# Data: after removing outliers (Z-score > 3 on any feature), 1046 of the
-# original 1143 observations remained; no missing values were present.
-#
-# Dependent variable (quality): clearly not normal (Shapiro-Wilk
-# W = 0.854, p < 2.2e-16; Jarque-Bera p = 6.2e-05). This is expected: quality
-# is a discrete, ordinal score confined to the narrow range 3-8 (skewness
-# 0.30, close to symmetric, but a bounded integer scale cannot be normal).
-# It is still modeled with OLS, as is standard practice for this kind of
-# near-symmetric bounded score, but this is a genuine limitation - see below.
-#
-# Multicollinearity: on the training set, the highest VIF was 7.93
-# (fixed.acidity), so nothing exceeded the VIF > 8 threshold and no variable
-# was removed at that stage; multicollinearity was not a material problem
-# for this feature set.
-#
-# Final model (after removing non-significant predictors one at a time):
-#   quality ~ total.sulfur.dioxide + pH + alcohol + alcohol:sulphates + volatile.acidity:alcohol
-# All five predictors are significant at the 0.1% level. In-sample
-# R^2 = 0.412 (adj. R^2 = 0.408). On the untouched test set: MSE = 0.439,
-# out-of-sample R^2 = 0.351, corr(actual, predicted) = 0.593 - a moderate but
-# real drop from the in-sample fit, consistent with a model that generalizes
-# reasonably but leaves a large share of quality unexplained (expected, since
-# sensory wine quality depends on many factors not in this dataset).
-#
-# Interpretation of the final coefficients (train-set estimates):
-#   - total.sulfur.dioxide: -0.0037 - more SO2 is (mildly) associated with
-#     lower quality, controlling for the rest.
-#   - pH: -0.50 - more acidic/basic pH away from the sample's typical range
-#     is associated with lower quality.
-#   - alcohol: +0.25 - higher alcohol content is associated with higher
-#     quality, the strongest single driver among the linear terms.
-#   - alcohol:sulphates (+0.14) and volatile.acidity:alcohol (-0.074): both
-#     interactions are significant, confirming they were worth including.
-#     The positive alcohol-sulphates interaction means the positive effect
-#     of alcohol is amplified in wines with more sulphates (better
-#     preservation); the negative acidity-alcohol interaction means the
-#     quality-reducing effect of volatile acidity (vinegar taste) is more
-#     pronounced in higher-alcohol wines.
-#
-# Residual diagnostics:
-#   - Normality: rejected (Shapiro-Wilk p = 4.0e-06, Jarque-Bera p = 3.3e-07).
-#     Combined with the non-normal, discrete dependent variable, this means
-#     the classical normality assumption behind the exact t/F distributions
-#     does not strictly hold; with n = 732 in the training set this is a
-#     minor concern in practice (approximate normality of the sampling
-#     distribution of the coefficients via the CLT), but it should be
-#     flagged as a limitation.
-#   - Heteroscedasticity: present (Breusch-Pagan BP = 17.70, df = 5,
-#     p = 0.0034), so the classical OLS standard errors are not reliable.
-#     Two remedies were tried:
-#       (1) Heteroscedasticity-robust (HC1 / White) standard errors: the
-#           coefficient estimates are unchanged (OLS stays unbiased/
-#           consistent), standard errors adjust, and all five predictors
-#           remain significant at the same 0.1% level.
-#       (2) Weighted Least Squares (WLS), estimating h(x) via an auxiliary
-#           regression of log(residuals^2) on the predictors: this did NOT
-#           fix the problem - the Breusch-Pagan p-value on the WLS fit was
-#           essentially 0 (worse than the OLS model's p = 0.0034). This is a
-#           real, informative result rather than an implementation error: it
-#           was checked with two different auxiliary specifications (a plain
-#           linear model of squared residuals, and the log-linear one kept
-#           in the final script), and both made the heteroscedasticity worse.
-#           A plausible explanation is that the heteroscedasticity here is
-#           tied to the discreteness/boundedness of quality (e.g. residual
-#           variance shrinking near the 3 and 8 endpoints) rather than to a
-#           smooth function of the same regressors used in the mean model,
-#           so the auxiliary variance regression has little real signal to
-#           fit and mostly amplifies noise.
-#     Conclusion: robust (HC1) standard errors are the remedy actually relied
-#     on for inference on the final model; the WLS attempt is kept in the
-#     script to document that it was tried, as instructed, but is not used.
-#
-# Overall: the final model is a modest but genuine linear predictor of wine
-# quality, dominated by alcohol content (directly and through its
-# interactions) together with total SO2 and pH. Its main limitations are (a)
-# quality is a bounded, discrete/ordinal outcome that a linear model treats
-# as continuous, which likely drives both the residual non-normality and
-# part of the heteroscedasticity, and (b) roughly 60% of the variance in
-# quality remains unexplained out-of-sample, implying important predictors
-# of sensory wine quality are not captured by this physicochemical feature
-# set alone.
+# See report/results.json (generated by report/generate_report_assets.R) and
+# the accompanying Word report for the final numeric results, coefficient
+# interpretation, and residual-diagnostics discussion under this alcohol-as-
+# response specification.
