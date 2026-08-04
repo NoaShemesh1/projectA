@@ -10,7 +10,7 @@ library(tidyr)
 # ============================================================
 # 1. Load data + handle missing values + remove outliers
 # ============================================================
-mydata <- read.csv("projectA/proA_linearregression/data/WineQT.csv")
+mydata <- read.csv("projectA/Linear_Regression/data/WineQT.csv")
 
 # remove ID column (not informative)
 mydata <- mydata %>% select(-Id)

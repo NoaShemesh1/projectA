@@ -7,12 +7,18 @@ Quantile_Regression/Lecture 2 - Quantile Regression.pdf
 # Generated report assets (plots, results.json, the Word report)
 Linear_Regression/report/
 Quantile_Regression/report/
+Longitudinal_data_Qualitative_Dependent/report/
+Time_Series/report/
 
 # Raw data (reused across parts, not committed)
 Quantile_Regression/data/
+Longitudinal_data_Qualitative_Dependent/data/
+Longitudinal_data_Qualitative_Dependent/all_stocks_5yr.csv
+Time_Series/all_stocks_5yr.csv
+
+# Word reports (compiled/submitted separately, not version-controlled)
+*.docx
 
 # R session/workspace files
 .Rhistory
 .Rproj.user/
-
-Longitudinal_data_Qualitative_Dependent/data/
